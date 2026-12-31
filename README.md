@@ -62,7 +62,7 @@ Every install includes both the **Vitro Hyprland plugin** and the **Omarchy Dock
 
 - **Build dependencies:** `base-devel`, `cmake`, `pkgconf`, and the Hyprland/Wayland development headers shipped with Omarchy (`sudo pacman -S --needed base-devel cmake pkgconf`).
 - **Supported Omarchy dock builds:**
-  - Omarchy `4.5.0`, `4.6.0-rc1`, `4.6.0-rc2`, `4.6.0` / `4.6.1`, `quattro` (`cb80d8026`), and newer builds where `variants/quattro.patch` applies cleanly with `--fuzz=0`.
+  - Omarchy `4.5.0`, `4.6.0-rc1`, `4.6.0-rc2`, `4.6.0` / `4.6.1`, `omarchy-dev` (`a5ff704`), `quattro` (`cb80d8026`), and newer builds where `variants/4.6.1.patch` or `variants/quattro.patch` applies cleanly with `--fuzz=0`.
   - Compatibility is checked against exact SHA-256 hashes (x86_64 and aarch64 share the same QML sources). Unrecognized or locally edited dock files are never overwritten.
 
 ## Uninstall

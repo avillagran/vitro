@@ -392,6 +392,31 @@ class RealVariantTests(unittest.TestCase):
             self.assertEqual({p.name: p.read_bytes() for p in self.state.iterdir() if p.is_file()}, state_before)
             self.assertFalse(self.archives())
 
+    def test_stale_receipt_uninstall_succeeds_for_unpatchable_pacman_stock(self):
+        before = self.stale_receipt()
+        (self.target / 'Dock.qml').write_bytes(b'// Brand new upstream stock revision\n')
+        after_upgrade = self.snapshot()
+        owned = lambda path: path.name in overlay.PACKAGE
+        output = self.run_apply(uninstall=True, owner=owned, stock_check=lambda paths: True)
+        self.assertIn('already stock', output)
+        self.assertEqual(self.snapshot(), after_upgrade)
+        self.assertFalse((self.state / 'receipt.json').exists())
+        self.assertEqual(len(self.archives()), 1)
+
+    def test_460_a5ff704_exact_and_patch_fallback(self):
+        self.stock('4.6.0-a5ff704')
+        before = self.snapshot()
+        self.assertIn('4.6.0-a5ff704, exact file match', self.run_apply(check=True))
+        self.run_apply()
+        self.assertEqual(self.receipt()['variant'], '4.6.0-a5ff704')
+        self.run_apply(uninstall=True)
+        self.assertEqual(self.snapshot(), before)
+        # Future revision based on 4.6.0-a5ff704 should apply 4.6.1.patch cleanly!
+        dock = (self.target / 'Dock.qml').read_text()
+        (self.target / 'Dock.qml').write_text('// Future 4.6.1 build\n' + dock)
+        self.assertIn('4.6.1.patch applies cleanly', self.run_apply(check=True))
+        self.assertIn('Installed dock overlay (patch)', self.run_apply())
+
     def test_main_stale_uninstall_exits_zero(self):
         self.stale_receipt()
         argv = ['apply.py', '--bundle', str(REPO), '--target', str(self.target), '--state', str(self.state), '--uninstall']

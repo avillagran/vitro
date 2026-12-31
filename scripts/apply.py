@@ -22,6 +22,7 @@ EXTRAS = ('Halo.qml',)
 ALL = FILES + EXTRAS
 PATCH_VARIANT = 'patch'
 PATCH_FILE = Path('variants/quattro.patch')
+PATCH_FILES = (Path('variants/4.6.1.patch'), PATCH_FILE)
 TARGET = Path('/usr/share/omarchy/shell/plugins/dock')
 STATE = Path('/var/lib/omarchy-dock-overlay')
 
@@ -74,6 +75,30 @@ def pacman_owns(path):
     raise ValueError(f'Cannot determine whether a package owns {path}: {result.stderr.strip()}')
 
 
+def pacman_is_stock(paths):
+    """True when every path belongs to a pacman package and matches its packaged checksum."""
+    if shutil.which('pacman') is None or not paths:
+        return False
+    pkgs = set()
+    for path in paths:
+        res = subprocess.run(['pacman', '-Qoq', str(path)], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True)
+        if res.returncode != 0 or not res.stdout.strip():
+            return False
+        pkgs.add(res.stdout.strip().splitlines()[0])
+    resolved = {os.path.realpath(str(p)) for p in paths}
+    for pkg in pkgs:
+        res = subprocess.run(['pacman', '-Qkk', pkg], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True)
+        # pacman -Qkk reports each modified file on stderr/stdout with its path;
+        # ignore unrelated modified files in the same package (e.g. other plugins).
+        for line in (res.stdout + '\n' + res.stderr).splitlines():
+            for target_path in resolved:
+                if target_path in line and ('Checksum' in line or 'Size' in line or 'No such file' in line or 'mismatch' in line.lower()):
+                    return False
+    return True
+
+
 def remove_flat_dir(path):
     """Remove a scratch directory holding only plain files, without recursion."""
     for entry in Path(path).iterdir():
@@ -82,33 +107,40 @@ def remove_flat_dir(path):
 
 
 def patched_payload(bundle, current, strays):
-    """Apply the shipped patch to a scratch copy; return the five patched files."""
-    patch_path = plain_path(bundle / PATCH_FILE)
-    if not patch_path.is_file():
+    """Apply the first matching shipped patch to a scratch copy; return (files, digest, patch_name)."""
+    candidates = [plain_path(bundle / rel) for rel in PATCH_FILES if (bundle / rel).is_file()]
+    if not candidates:
         raise ValueError('The bundle has no patch for newer builds')
     if shutil.which('patch') is None:
         raise ValueError('The "patch" tool is required for newer builds but is not installed')
-    scratch = Path(tempfile.mkdtemp(prefix='omarchy-dock-patch-'))
-    try:
-        for name in FILES:
-            if current[name] is not None and name not in strays:
-                (scratch / name).write_bytes(current[name])
-        before = sorted(entry.name for entry in scratch.iterdir())
-        command = ['patch', '-p1', '-d', str(scratch), '-i', str(patch_path), '--fuzz=0',
-                   '--no-backup-if-mismatch', '--batch', '--forward']
-        for extra in (['--dry-run'], []):
-            result = subprocess.run(command + extra, stdin=subprocess.DEVNULL,
-                                    capture_output=True, text=True)
-            if result.returncode != 0:
-                detail = ' '.join((result.stdout + result.stderr).split())[-300:]
-                raise ValueError('The installed dock matches no supported revision and the patch for '
-                                 f'newer builds does not apply cleanly ({detail}). Nothing was changed.')
-        if sorted(entry.name for entry in scratch.iterdir()) != sorted(FILES):
-            raise ValueError('The patch for newer builds produced an unexpected file set. Nothing was changed. '
-                             f'(had {before})')
-        return {name: read_file(scratch / name) for name in FILES}, digest(patch_path.read_bytes())
-    finally:
-        remove_flat_dir(scratch)
+    last_detail = ''
+    for patch_path in candidates:
+        scratch = Path(tempfile.mkdtemp(prefix='omarchy-dock-patch-'))
+        try:
+            for name in FILES:
+                if current[name] is not None and name not in strays:
+                    (scratch / name).write_bytes(current[name])
+            before = sorted(entry.name for entry in scratch.iterdir())
+            command = ['patch', '-p1', '-d', str(scratch), '-i', str(patch_path), '--fuzz=0',
+                       '--no-backup-if-mismatch', '--batch', '--forward']
+            failed = False
+            for extra in (['--dry-run'], []):
+                result = subprocess.run(command + extra, stdin=subprocess.DEVNULL,
+                                        capture_output=True, text=True)
+                if result.returncode != 0:
+                    last_detail = ' '.join((result.stdout + result.stderr).split())[-300:]
+                    failed = True
+                    break
+            if failed:
+                continue
+            if sorted(entry.name for entry in scratch.iterdir()) != sorted(FILES):
+                raise ValueError('The patch for newer builds produced an unexpected file set. Nothing was changed. '
+                                 f'(had {before})')
+            return {name: read_file(scratch / name) for name in FILES}, digest(patch_path.read_bytes()), patch_path.name
+        finally:
+            remove_flat_dir(scratch)
+    raise ValueError('The installed dock matches no supported revision and the patch for '
+                     f'newer builds does not apply cleanly ({last_detail}). Nothing was changed.')
 
 
 def archive_receipt(state):
@@ -127,13 +159,15 @@ def archive_receipt(state):
     return destination
 
 
-def replaced_by_package(bundle, target, variants, current, owner):
-    """True when the package files are stock: an exact known original, or owned and patchable."""
+def replaced_by_package(bundle, target, variants, current, owner, stock_check=None):
+    """True when the package files are stock: an exact known original, verified stock via pacman, or owned and patchable."""
     for spec in variants.values():
         if all(digest(current[name]) == spec['original'][name] for name in PACKAGE):
             return True
     if any(current[name] is None for name in PACKAGE) or not all(owner(target / name) for name in PACKAGE):
         return False
+    if stock_check is not None and stock_check([target / name for name in PACKAGE]):
+        return True
     try:
         patched_payload(bundle, current, {name for name in STRAYS if current[name] is not None})
     except ValueError:
@@ -141,8 +175,10 @@ def replaced_by_package(bundle, target, variants, current, owner):
     return True
 
 
-def apply(bundle, target=TARGET, state=STATE, uninstall=False, check=False, owner=pacman_owns):
+def apply(bundle, target=TARGET, state=STATE, uninstall=False, check=False, owner=pacman_owns, stock_check=None):
     bundle, target, state = map(plain_path, (bundle, target, state))
+    if stock_check is None and owner is pacman_owns:
+        stock_check = pacman_is_stock
     if not target.is_dir():
         raise ValueError(f'Omarchy dock not found: {target}')
     # Keep the lock outside the receipt directory, including across uninstall.
@@ -166,7 +202,7 @@ def apply(bundle, target=TARGET, state=STATE, uninstall=False, check=False, owne
                 # A package update may have replaced the overlay with stock files; the old
                 # receipt is then stale. Anything else is a local edit and stays refused.
                 variants = json.loads((bundle / 'variants.json').read_text())
-                if not replaced_by_package(bundle, target, variants, current, owner):
+                if not replaced_by_package(bundle, target, variants, current, owner, stock_check):
                     raise ValueError('A dock file changed since installation and is not a known stock file; '
                                      'refusing to overwrite it. A local edit may have replaced the overlay.')
                 stale = True
@@ -240,9 +276,9 @@ def apply(bundle, target=TARGET, state=STATE, uninstall=False, check=False, owne
                         raise ValueError(f'Invalid payload checksum: {name}')
                 how = f'{variant}, exact file match'
             else:
-                incoming, patch_digest = patched_payload(bundle, current, strays & set(STRAYS))
+                incoming, patch_digest, patch_name = patched_payload(bundle, current, strays & set(STRAYS))
                 variant = PATCH_VARIANT
-                how = f'patch, {PATCH_FILE.name} applies cleanly to this build'
+                how = f'patch, {patch_name} applies cleanly to this build'
             for name in EXTRAS:
                 # Unreferenced leftovers go; a package-owned file stays untouched.
                 incoming[name] = current[name] if current[name] is not None and name not in strays else None
