@@ -228,6 +228,11 @@ namespace vitro {
             {"Overview", nullptr, "overview_mouse_button", false, 3, {"Off", "Mouse 4", "Mouse 5"}, {"off", "mouse4", "mouse5"}},
             {"4f pinch", nullptr, "desktop_pinch_style", false, 3, {"Thumbs", "Edges", "Off"}, {"thumbs", "edges", "off"}},
             {"4f up/down", nullptr, "desktop_swipe_style", false, 3, {"Edges", "Thumbs", "Off"}, {"edges", "thumbs", "off"}}}},
+        {"Fusion", 4, {
+            {"Mode", nullptr, "fuse_mode", false, 4, {"Always", "Super", "Shift", "Off"}, {"always", "super", "shift", "off"}},
+            {"Drag", nullptr, "fuse_drag", false, 2, {"Detach", "Group"}, {"detach", "group"}},
+            {"Glow", nullptr, "fuse_glow", false, 4, {"Theme", "Warm", "Subtle", "Off"}, {"accent", "warm", "subtle", "off"}},
+            {"Seam gap", nullptr, "fuse_gap", false, 4, {"Theme", "4 px", "6 px", "10 px"}, {"0", "4", "6", "10"}}}},
     };
 
     std::string optStr(const char* key) {
@@ -339,6 +344,10 @@ namespace vitro {
         addOpt<CIntValue>("snap_distance", 'i', "Magnetic edge capture distance in logical px while dragging", 18);
         addOpt<CIntValue>("snap_push", 'i', "Push distance past screen edge in logical px to show full-edge stretch preview", 32);
         addOpt<CStringValue>("drag_effect", 's', "Window grab/drag visual effect: glass, cloth, accordion, echoes, emulsion, deck, peel, threads, tilt or off", "tilt");
+        addOpt<CStringValue>("fuse_mode", 's', "Magnetic liquid window fusion while dragging: always (default), super, shift, or off", "always");
+        addOpt<CStringValue>("fuse_drag", 's', "Normal drag on a fused window: detach (elastic pull out; SUPER moves group) or group (move group; SUPER pulls out)", "detach");
+        addOpt<CStringValue>("fuse_glow", 's', "Glow style for liquid window fusion: accent (Omarchy theme), warm, subtle, or off", "accent");
+        addOpt<CIntValue>("fuse_gap", 'i', "Seam gap between fused windows in logical px (0: follow Hyprland gaps_in)", 0);
         addOpt<CBoolValue>("panel_open", 'b', "Keep the settings panel expanded until minimized", false);
     }
 
@@ -745,6 +754,28 @@ void CManager::refreshOptCache() {
     m_opt.dragTiltMax    = optTilt > 0.1 ? optTilt : (g_config.dragTiltMax ? g_config.dragTiltMax->value() : 14.0);
     m_opt.snapDist       = std::clamp(optNum("snap_distance"), 6.0, 48.0);
     m_opt.snapPush       = std::clamp(optNum("snap_push"), 14.0, 96.0);
+    {
+        const std::string fm = lower(optStr("fuse_mode"));
+        if (fm == "off" || fm == "none")
+            m_opt.fuseMode = 0;
+        else if (fm == "super")
+            m_opt.fuseMode = 2;
+        else if (fm == "shift")
+            m_opt.fuseMode = 3;
+        else
+            m_opt.fuseMode = 1;
+        m_opt.fuseDragGroup = lower(optStr("fuse_drag")) == "group";
+        const std::string fg = lower(optStr("fuse_glow"));
+        if (fg == "off" || fg == "none")
+            m_opt.fuseGlow = 0;
+        else if (fg == "warm")
+            m_opt.fuseGlow = 2;
+        else if (fg == "subtle")
+            m_opt.fuseGlow = 3;
+        else
+            m_opt.fuseGlow = 1; // default: Omarchy theme accent
+        m_opt.fuseGap = std::clamp((int)std::lround(optNum("fuse_gap")), 0, 24);
+    }
 }
 
 // Makes the effective values show: the open session changes style, darkness, thumbnails and highlight at once (each with its

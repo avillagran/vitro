@@ -105,7 +105,7 @@ namespace vitro {
         int         n;
         SPRow       rows[7];
     };
-    inline constexpr int PANEL_PAGES = 6;
+    inline constexpr int PANEL_PAGES = 7;
     extern const SPPage  PANEL[PANEL_PAGES];
     // Where the segments sit inside the panel, in logical px, measured with the panel's own font.
     struct SPanelGeo {
@@ -641,7 +641,7 @@ namespace vitro {
             return ov.gesture || ov.p.running || ov.takePending || sw.dim.running || sw.scrimFade.running;
         }
         bool          overlayNeeded() const {
-            return ov.active || desk.active || boxNeeded() || snapNeeded();
+            return ov.active || desk.active || boxNeeded() || snapNeeded() || fuseNeeded();
         }
 
         // Smooth optical cross-dissolve when a floating window actually rises in Z-order over overlapping floating windows.
@@ -697,6 +697,148 @@ namespace vitro {
         void          snapDrawOverlay(Render::CRenderContext& ctx);
         void          snapCancel();
         void          forgetSnapSaved(void* key);
+
+        // Magnetic liquid window fusion & shared-divider groups (fuse.cpp).
+        struct SFuseNode {
+            bool              used   = false;
+            int8_t            parent = -1, a = -1, b = -1; // a < 0: leaf
+            bool              vert   = true;               // true: a | b, false: a / b
+            double            ratio  = 0.5;                // a's share of (extent - gap)
+            CBox              box;                         // outer box (integer logical px)
+            PHLWINDOWREF      win;
+            void*             key    = nullptr;            // leaf only
+            double            preW   = 0, preH = 0;        // outer size before fusing
+            Vector2D          sentSz{};                    // last configured client size
+            Clock::time_point sentAt{};                    // last configure timestamp
+            bool              hasSent = false;
+        };
+        struct SFuseGroup {
+            uint64_t                  id        = 0;
+            std::array<SFuseNode, 15> n{};                 // up to 8 leaves
+            int8_t                    root      = -1;
+            CBox                      outer;
+            double                    gap       = 0.0;     // seam gap stored at last layout
+            PHLWORKSPACEREF           ws;
+            PHLMONITORREF             mon;
+            bool                      suspended = false;   // a member is fullscreen or maximized
+            SAnim                     glowA;               // 0..1 subtle outer perimeter highlight
+            double                    pulse     = 0.0;     // 0..1 momentary warm flash on fusion
+            CBox                      lastDamage;
+        };
+        struct SFuse {
+            std::vector<SFuseGroup>  groups;
+            std::map<void*, uint64_t> groupOf;             // window key -> stable group id
+            uint64_t                 nextGroupId = 1;
+
+            // Active drag tracking (fusing a free window, or pulling/moving a grouped window)
+            bool              dragging    = false;
+            void*             dragKey     = nullptr;
+            PHLWINDOWREF      dragWin;
+            PHLMONITORREF     dragMon;
+            Vec2              dragStartTL{};
+            Vec2              dragStartCursor{};
+            Vec2              lastCursor{};
+            double            dragSpeed   = 0.0;
+            Clock::time_point dragStartAt{};
+            Clock::time_point slowSince{};
+            Clock::time_point lastMoveAt{};
+            bool              rebasing    = false;         // guard during rebaseDrag()
+
+            // Grouped-window drag mode: elastic pull (detach) vs whole-group move
+            bool              inGroupDrag = false;
+            uint64_t          dragGrpId   = 0;
+            int8_t            dragNodeIdx = -1;
+            bool              groupMove   = false;
+            bool              raisedOnce  = false;
+            CBox              grpStartOuter;
+            Vec2              pullOriginTL{};
+            double            pullTension = 0.0;           // 0..1 elastic stretch before break
+
+            // Approach / Liquid Metaball bridge candidate (when dragging a free window)
+            bool              hasCand     = false;
+            bool              visCand     = false;         // kept for smooth fade-out until approachA & neckP settle
+            bool              neckEngaged = false;         // hysteresis: true => release fuses!
+            bool              interiorMode = false;        // tight-edge interior 30% ghost fallback
+            Clock::time_point interiorSince{};
+            int               candSide    = 0;             // 0=Right of target, 1=Left, 2=Bottom, 3=Top
+            uint64_t          candGrpId   = 0;             // 0 if standalone window
+            int8_t            candNodeIdx = -1;            // leaf index, or root when candWholeSide
+            bool              candWholeSide = false;
+            void*             candKey     = nullptr;
+            PHLWINDOWREF      candWin;
+            CBox              candTargetBox;               // visual box of target window/group side
+            CBox              candPreviewBox;              // preview box for tight-edge interior fallback
+            double            candGap     = 999.0;
+            double            candSpan0   = 0.0, candSpan1 = 0.0; // shared perpendicular span
+            SSpring           neckP;                       // 0..1 liquid neck thickness spring
+            SAnim             approachA;                   // 0..1 warm approach glow alpha
+            CBox              lastNeckDamage;
+
+            // Hover / drag on a shared internal divider seam
+            bool              hoverValid  = false;
+            uint64_t          hoverGrpId  = 0;
+            int8_t            hoverNode   = -1;
+            bool              hoverVert   = true;
+            CBox              hoverSeam;
+            SAnim             hoverA;
+            bool              divDragging = false;
+            uint64_t          divGrpId    = 0;
+            int8_t            divNode     = -1;
+            bool              divVert     = true;
+            double            divGrabOff  = 0.0;           // cursor offset from seam center
+            Vec2              divCursor{};
+            bool              divDirty    = false;
+
+            // Curved liquid-glass group grab handle (hidden by default; emerges smoothly when cursor approaches header)
+            bool              handleHover    = false;
+            uint64_t          handleHoverId  = 0;
+            CBox              handleHoverBox;
+            SAnim             handleHoverA;
+            uint64_t          handleVisId    = 0;          // group currently revealing its curved grab tab
+            CBox              handleVisBox;
+            SAnim             handleVisA;                  // 0 hidden .. 1 emerged smoothly from group edge
+            SSpring           handleX;                     // smooth X-tracking position (global logical left of tab)
+            bool              handleXInit    = false;
+            double            handleDragOffX = 0.0;        // locked offset from g.outer.x while dragging group
+            bool              handleDragging = false;
+            uint64_t          handleGrpId    = 0;
+            Vec2              handleGrabStart{};
+            CBox              handleGrpStartOuter;
+            Vec2              handleCursor{};
+            bool              handleDirty    = false;
+            bool              handleRaised   = false;
+
+            std::string       cursorShape;                 // active override shape ("" = none)
+            Clock::time_point lastClickAt{};
+            uint64_t          lastClickGrpId = 0;
+            int8_t            lastClickNode  = -1;
+            uint32_t          swallowedBtn   = 0xFFFFFFFF;
+            std::vector<uint32_t> swallowedKeys;
+        } fuse;
+        SP<Render::ITexture>  m_fuseRampWarm;
+        SP<Render::ITexture>  m_fuseRampAccent;
+        uint32_t              m_fuseRampAccentRgba = 0;
+        std::map<std::string, SP<Render::ITexture>> m_fuseHandleTex;
+        SP<Render::ITexture>  fuseRampTex(bool warm);
+        SP<Render::ITexture>  fuseHandleTex(double scale, bool warm, int state, bool bottom);
+        bool          fuseNeeded() const;
+        bool          fuseOwnsDrag() const;
+        void*         fuseTargetKey() const;
+        double        fuseCalmFactor(void* key) const;
+        bool          fuseDividerActive() const { return fuse.divDragging || fuse.handleDragging; }
+        void          fuseTrack(const PHLWINDOW& hand, bool draggingTiled);
+        void          fuseTick(const Clock::time_point& now, double dt, bool& moving);
+        bool          fuseOnMove(Vec2 pos);
+        bool          fuseOnButton(bool press, uint32_t button, Vec2 pos);
+        bool          fuseOnKey(uint32_t code, bool press);
+        void          fuseDrawOverlay(Render::CRenderContext& ctx, bool backdrop);
+        void          fuseForget(void* key);
+        void          fuseOnWorkspace(const PHLWINDOW& w);
+        void          fuseOnFullscreen(const PHLWINDOW& w);
+        void          fuseUnfuse(PHLWINDOW w, bool wholeGroup = false);
+        void          fuseResetAll();
+        void          fuseShutdown();
+        void          debugFuse();
         // minimize into the box
         struct SBoxHint {
             bool          on = false;
@@ -965,6 +1107,7 @@ namespace vitro {
         SP<Render::ITexture> uiLegend(const std::vector<std::pair<std::string, std::string>>& items, double scale);
         SP<Render::ITexture> uiSheet(double scale);
         SP<Render::ITexture> uiEmptyWsCard(double scale, int state);
+        SP<Render::ITexture> uiDropWsCard(double scale, double r, double g, double b, bool empty);
         void          drawUi(Render::CRenderContext& ctx, double alpha);
         std::map<std::string, SP<Render::ITexture>> m_ui;
         bool          help = false;     // the full cheat sheet is showing
@@ -1165,6 +1308,10 @@ namespace vitro {
             double dragTiltMax    = 14.0;
             double snapDist       = 18.0;
             double snapPush       = 32.0;
+            int    fuseMode       = 1; // 0=off, 1=always, 2=super, 3=shift
+            bool   fuseDragGroup  = false; // false=detach on normal drag (SUPER moves group), true=group on normal drag
+            int    fuseGlow       = 1; // 0=off, 1=accent (Omarchy theme), 2=warm, 3=subtle (accent soft)
+            int    fuseGap        = 0; // 0=theme (gaps_in), >0 explicit px
         } m_opt;
         void          refreshOptCache();
 
@@ -1286,6 +1433,17 @@ namespace vitro {
     // gesturebind.cpp
     int   luaGesture(lua_State* L);
     int   luaHasGesture(lua_State* L);
+
+    // snap.cpp shared window-box helpers
+    struct SGaps {
+        double top = 10, right = 10, bottom = 10, left = 10;
+    };
+    double gapInPx();
+    SGaps  gapOutPx();
+    CBox   outerBoxOf(const PHLWINDOW& w);
+    CBox   visualOuterBoxOf(const PHLWINDOW& w);
+    void   placeOuterNow(const PHLWINDOW& w, double vx, double vy);
+    void   applyOuterAnimated(const PHLWINDOW& w, const CBox& v);
 
     // input.cpp
     void  initInput();

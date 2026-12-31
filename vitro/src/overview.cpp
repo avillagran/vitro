@@ -2529,6 +2529,8 @@ SP<Render::ITexture> CManager::text(const std::string& str, int px, bool bold) {
 void CManager::drawOverlay(Render::CRenderContext& ctx, bool backdrop) {
     if (!ov.active) {
         drawBoxFx(ctx, backdrop);
+        if (fuseNeeded())
+            fuseDrawOverlay(ctx, backdrop);
         if (!backdrop) {
             if (snapNeeded())
                 snapDrawOverlay(ctx);
@@ -2649,11 +2651,12 @@ void CManager::drawOverlay(Render::CRenderContext& ctx, bool backdrop) {
             }
             std::ranges::stable_sort(order, [](const SCardDraw& a, const SCardDraw& b) { return a.anim->z < b.anim->z; });
 
+            const auto& hs = m_fxOv.cur;
             for (const auto& item : order) {
                 const auto& c      = *item.card;
                 const auto& anim   = *item.anim;
                 const bool  isSide = c.ws != ov.curWs;
-                const bool  isDrop = isSide && ov.drag && ov.dropValid && ov.dropWs == c.ws;
+                const bool  isDrop = isSide && ov.drag && ov.dropValid && !ov.dropStrip && ov.dropWs == c.ws;
                 const bool  isHov  = isSide && !ov.drag && ov.hoverCardWs == c.ws;
 
                 Pose pose;
@@ -2665,7 +2668,7 @@ void CManager::drawOverlay(Render::CRenderContext& ctx, bool backdrop) {
                 pose.alpha  = anim.alpha * open;
 
                 if (pose.alpha > 0.005) {
-                    const auto tex = uiEmptyWsCard(S, (isHov || isDrop) ? 1 : 0);
+                    const auto tex = isDrop ? uiDropWsCard(S, hs.r, hs.g, hs.b, true) : uiEmptyWsCard(S, isHov ? 1 : 0);
                     drawQuad3D(tex, pose, anim.size.x, anim.size.y, pose.alpha);
                 }
 
@@ -2701,19 +2704,35 @@ void CManager::drawOverlay(Render::CRenderContext& ctx, bool backdrop) {
                     }
                 }
             }
+            // Bottom Desktop Bar backdrop (drawn before drawSnaps and preDrawWidgets so both live and snapshot widgets sit on top).
+            if (ov.hasStrip) {
+                CBox sb = ov.strip;
+                sb.y += (1.0 - open) * 26.0;
+                rect(sb, CHyprColor(0.05, 0.07, 0.12, 0.58 * open), 14);
+                rect(CBox{sb.x + 14.0, sb.y, std::max(1.0, sb.w - 28.0), 1.0}, CHyprColor(0.78, 0.86, 1.0, 0.20 * open));
+            }
+            // Side-workspace snapshots draw first (each with its own under-glow right behind itself in z-order), then
+            // occupied side-card drop highlight (projected in the exact 3D tilt plane, behind the dragged live window),
+            // then under-glows of live windows.
+            Render::GL::g_pHyprOpenGL->scissor(ctx, CBox{});
+            drawSnaps(ctx);
+            if (ov.drag && ov.dropValid && !ov.dropStrip) {
+                for (const auto& item : order) {
+                    const auto& c    = *item.card;
+                    const auto& anim = *item.anim;
+                    if (c.ws == ov.curWs || c.ws != ov.dropWs || c.empty)
+                        continue;
+                    Pose pose;
+                    pose.centre = {anim.centre.x + shift.x + (1.0 - open) * (c.left ? -36.0 : 36.0),
+                                   anim.centre.y + shift.y};
+                    pose.yaw    = anim.yaw;
+                    pose.z      = anim.z + 28.0;
+                    pose.scale  = anim.scale * (0.86 + 0.14 * open) * 1.05;
+                    pose.alpha  = open;
+                    drawQuad3D(uiDropWsCard(S, hs.r, hs.g, hs.b, false), pose, anim.size.x, anim.size.y, open);
+                }
+            }
         }
-        // Bottom Desktop Bar backdrop (drawn before drawSnaps and preDrawWidgets so both live and snapshot widgets sit on top).
-        if (ov.hasStrip) {
-            const double open = std::clamp(p, 0.0, 1.0);
-            CBox         sb   = ov.strip;
-            sb.y += (1.0 - open) * 26.0;
-            rect(sb, CHyprColor(0.05, 0.07, 0.12, 0.58 * open), 14);
-            rect(CBox{sb.x + 14.0, sb.y, std::max(1.0, sb.w - 28.0), 1.0}, CHyprColor(0.78, 0.86, 1.0, 0.20 * open));
-        }
-        // Side-workspace snapshots draw first (each with its own under-glow right behind itself in z-order), then
-        // under-glows of live windows draw on top of the side workspaces and right behind the live windows themselves.
-        Render::GL::g_pHyprOpenGL->scissor(ctx, CBox{});
-        drawSnaps(ctx);
         m_hlImmediate = true;
         for (auto* key : ov.items) {
             auto* s = findByKey(key);
@@ -2766,34 +2785,37 @@ void CManager::drawOverlay(Render::CRenderContext& ctx, bool backdrop) {
         }
     }
 
-    // what a dragged window would do: highlight the card it would move to
+    // what a dragged window would do: for side cards the 3D tilted highlight is already drawn in the backdrop pass
+    // matching the exact card perspective (behind the dragged window); here we only draw the centered pill label
+    // (or the rounded center frame when lifting a widget / moving from a side workspace into the center).
     if (ov.drag && ov.dropValid && !ov.dropStrip) {
-        const auto&      hs = m_fxOv.cur;
-        const CHyprColor edge(hs.r, hs.g, hs.b, 0.9 * p);
-        auto frame = [&](CBox b, double t, const CHyprColor& c) {
-            rect(CBox{b.x, b.y, b.w, t}, c);
-            rect(CBox{b.x, b.y + b.h - t, b.w, t}, c);
-            rect(CBox{b.x, b.y, t, b.h}, c);
-            rect(CBox{b.x + b.w - t, b.y, t, b.h}, c);
-        };
+        const auto& hs = m_fxOv.cur;
+        const auto* ds = findByKey(ov.drag);
+        const auto  dw = ds ? ds->window.lock() : nullptr;
         for (const auto& c : ov.cards) {
             if (c.ws != ov.dropWs)
                 continue;
             const bool isSide = c.ws != ov.curWs;
-            CBox       b      = c.region;
-            b.expand(isSide ? 3.0 : 10.0);
-            rect(b, CHyprColor(hs.r, hs.g, hs.b, (isSide ? 0.16 : 0.10) * p), isSide ? 10 : 14);
-            frame(b, isSide ? 2.5 : 3.0, edge);
             if (isSide) {
-                const auto   lbl = text("Move to " + std::to_string(c.ws), (int)(13 * S), true);
-                const double lw  = lbl ? lbl->m_size.x / S : 68.0;
-                const double lh  = lbl ? lbl->m_size.y / S : 18.0;
-                const CBox   pill{b.x + (b.w - lw) * 0.5 - 8.0, b.y + (b.h - lh) * 0.5 - 4.0, lw + 16.0, lh + 8.0};
-                rect(pill, CHyprColor(0.05, 0.07, 0.11, 0.84 * p), 8);
-                drawText(lbl, {b.x + b.w * 0.5, b.y + b.h * 0.5}, p);
-            } else {
-                const auto* ds = findByKey(ov.drag);
-                drawText(text(ds && ds->widget ? "Lift to workspace" : "Move here", (int)(15 * S), true), {b.x + b.w / 2, b.y + b.h + 14}, p);
+                const auto   animIt = ov.cardCur.find(c.ws);
+                const Vec2   ctr    = (animIt != ov.cardCur.end() && animIt->second.init)
+                                          ? animIt->second.centre
+                                          : Vec2{c.region.x + c.region.w * 0.5, c.region.y + c.region.h * 0.5};
+                const auto   lbl    = text("Move to " + std::to_string(c.ws), (int)(13 * S), true);
+                const double lw     = lbl ? lbl->m_size.x / S : 68.0;
+                const double lh     = lbl ? lbl->m_size.y / S : 18.0;
+                const CBox   pill{ctr.x - lw * 0.5 - 8.0, ctr.y - lh * 0.5 - 4.0, lw + 16.0, lh + 8.0};
+                rect(pill, CHyprColor(0.05, 0.07, 0.11, 0.86 * p), 8);
+                drawText(lbl, ctr, p);
+            } else if (ds && (ds->widget || (dw && wsNum(dw->m_workspace) != c.ws))) {
+                CBox b = c.region;
+                b.expand(8.0);
+                if (const auto tex = uiDropWsCard(S, hs.r, hs.g, hs.b, false); tex && tex->ok()) {
+                    const CBox dst = px(b);
+                    Render::GL::g_pHyprOpenGL->scissor(ctx, dst);
+                    Render::GL::g_pHyprOpenGL->renderTexture(ctx, tex, dst, {.a = (float)p});
+                }
+                drawText(text(ds->widget ? "Lift to workspace" : "Move here", (int)(15 * S), true), {b.x + b.w / 2, b.y + b.h + 14}, p);
             }
         }
     }

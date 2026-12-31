@@ -8,7 +8,7 @@ project(omarchy-hyprland-vitro
 
 set(CMAKE_CXX_STANDARD 23)
 
-set(SRC src/main.cpp src/state.cpp src/transformer.cpp src/dragfx.cpp src/input.cpp src/overview.cpp src/desktop.cpp src/snap.cpp src/recency.cpp src/gesture.cpp src/ui.cpp src/box.cpp src/switcher.cpp src/swsticky.cpp src/carousel.cpp src/settings.cpp src/sampler.cpp src/warm.cpp src/layers.cpp src/gesturebind.cpp src/highlight.cpp)
+set(SRC src/main.cpp src/state.cpp src/transformer.cpp src/dragfx.cpp src/input.cpp src/overview.cpp src/desktop.cpp src/snap.cpp src/fuse.cpp src/recency.cpp src/gesture.cpp src/ui.cpp src/box.cpp src/switcher.cpp src/swsticky.cpp src/carousel.cpp src/settings.cpp src/sampler.cpp src/warm.cpp src/layers.cpp src/gesturebind.cpp src/highlight.cpp)
 
 # Built as vitro.so (no lib prefix).
 add_library(vitro SHARED ${SRC})

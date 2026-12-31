@@ -422,6 +422,20 @@ namespace {
         g_manager->debugBox();
         return 0;
     }
+    int luaUnfuse(lua_State* L) {
+        if (const auto w = target(L, parseArgs(L)))
+            g_manager->fuseUnfuse(w, false);
+        return 0;
+    }
+    int luaUnfuseGroup(lua_State* L) {
+        if (const auto w = target(L, parseArgs(L)))
+            g_manager->fuseUnfuse(w, true);
+        return 0;
+    }
+    int luaDebugFuse(lua_State*) {
+        g_manager->debugFuse();
+        return 0;
+    }
     int luaDebugRelease(lua_State*) {
         g_manager->ovGestureEnd(false);
         return 0;
@@ -436,6 +450,7 @@ namespace {
         {"gesture", vitro::luaGesture}, {"settings_toggle", luaSettingsToggle}, {"settings_open", luaSettingsOpen}, {"has_gesture", vitro::luaHasGesture},
         {"switcher_next", luaSwitcherNext}, {"switcher_prev", luaSwitcherPrev}, {"switcher_open", luaSwitcherOpen}, {"switcher_toggle", luaSwitcherToggle}, {"switcher_gesture", luaSwitcherGesture}, {"switcher_swipe", luaSwitcherSwipe}, {"reset_settings", luaResetSettings}, {"debug_switcher", luaDebugSwitcher}, {"toggle_overview", luaToggleOverview}, {"overview", luaOverview}, {"close_overview", luaCloseOverview}, {"overview_gesture", luaOverviewGesture},
         {"toggle_widget", luaToggleWidget}, {"toggle_minimize", luaToggleMinimize}, {"toggle_glance", luaToggleGlance}, {"toggle_desktop", luaToggleDesktop}, {"desktop_gesture", luaDesktopGesture}, {"debug_desktop", luaDebugDesktop}, {"debug_overview", luaDebugOverview}, {"debug_release", luaDebugRelease}, {"debug_items", luaDebugItems}, {"debug_box", luaDebugBox}, {"debug_decor", luaDebugDecor}, {"debug_stale", luaDebugStale}, {"debug_prof", luaDebugProf},
+        {"unfuse", luaUnfuse}, {"unfuse_group", luaUnfuseGroup}, {"debug_fuse", luaDebugFuse},
         {"tilt", luaTilt}, {"reset", luaReset}, {"reset_all", luaResetAll}, {"park", luaPark}, {"unpark", luaUnpark}, {"toggle_park", luaTogglePark}, {"flip", luaFlip},
     };
 
@@ -520,14 +535,19 @@ static PLUGIN_DESCRIPTION_INFO initialize(HANDLE handle) {
             g_manager->forgetRecency(r.get());
             g_manager->forgetSnap(r.get());
             g_manager->forgetSnapSaved(r.get());
+            g_manager->fuseForget(r.get());
             g_manager->cancelFloatFade();
             if (g_manager->ovActive())
                 g_manager->ovRefresh();
         }
         pruneStale();
     });
-    g_workspace  = Event::bus()->m_events.window.moveToWorkspace.listen([](PHLWINDOW w, PHLWORKSPACE) { g_manager->reset(w, true); });
+    g_workspace  = Event::bus()->m_events.window.moveToWorkspace.listen([](PHLWINDOW w, PHLWORKSPACE) {
+        g_manager->fuseOnWorkspace(w);
+        g_manager->reset(w, true);
+    });
     g_fullscreen = Event::bus()->m_events.window.fullscreen.listen([](PHLWINDOW w) {
+        g_manager->fuseOnFullscreen(w);
         g_manager->reset(w, true);
         if (g_manager->ovActive())
             g_manager->ovRefresh();
@@ -535,6 +555,10 @@ static PLUGIN_DESCRIPTION_INFO initialize(HANDLE handle) {
 
     g_motion = Event::bus()->m_events.input.mouse.move.listen([](Vector2D pos, Event::SCallbackInfo& info) {
         g_manager->onPointerMove();
+        if (g_manager->fuseOnMove({pos.x, pos.y})) {
+            info.cancelled = true;
+            return;
+        }
         g_manager->widgetGripMove({pos.x, pos.y});
         g_manager->boxOnMove({pos.x, pos.y});
         g_manager->widgetCover({pos.x, pos.y});
@@ -567,11 +591,11 @@ static PLUGIN_DESCRIPTION_INFO initialize(HANDLE handle) {
     });
     g_key = Event::bus()->m_events.input.keyboard.key.listen([](IKeyboard::SKeyEvent e, Event::SCallbackInfo& info) {
         const bool press = e.state == WL_KEYBOARD_KEY_STATE_PRESSED;
-        if (g_manager->snapOnKey(e.keycode, press)) {
+        if (g_manager->snapOnKey(e.keycode, press) || g_manager->fuseOnKey(e.keycode, press)) {
             info.cancelled = true;
             return;
         }
-        if (g_manager->snap.dragging && Animation::mgr())
+        if ((g_manager->snap.dragging || g_manager->fuse.dragging) && Animation::mgr())
             Animation::mgr()->requestTick(); // SUPER/SHIFT released when drag started with modifier
         if (g_manager->swOnKey(e.keycode, press) || g_manager->ovOnKey(e.keycode, press) || g_manager->deskOnKey(e.keycode, press))
             info.cancelled = true;
@@ -722,6 +746,7 @@ static void shutdown() {
     if (g_manager) {
         // Put everything back by hand: tiled windows re-tiled, then every transformer is made inactive and dropped.
         g_manager->resetAll(true);
+        g_manager->fuseShutdown();
         g_manager->releaseBlur();
         g_manager->warmShutdown();
         g_manager->layerHideRelease();

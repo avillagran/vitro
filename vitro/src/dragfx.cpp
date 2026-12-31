@@ -338,9 +338,10 @@ Vec2 CManager::dragFxPadding(const SState& s) const {
     }
 }
 
-void CManager::dragFxTick(SState& s, const PHLWINDOW& /*w*/, const CBox& box, bool isDragged, int fxMode, double maxTilt, double dt) {
-    const double K = std::clamp(maxTilt / 14.0, 0.4, 2.2);
-    auto&        d = s.dfx;
+void CManager::dragFxTick(SState& s, const PHLWINDOW& w, const CBox& box, bool isDragged, int fxMode, double maxTilt, double dt) {
+    const double calm = w ? fuseCalmFactor(w.get()) : 1.0;
+    const double K    = std::clamp(maxTilt / 14.0, 0.4, 2.2) * calm;
+    auto&        d    = s.dfx;
 
     // Newly started drag with one of the 8 rich modes (2..9)
     if (isDragged && fxMode >= 2) {

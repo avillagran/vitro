@@ -192,6 +192,10 @@ void CManager::warmShutdown() {
     warmSweep(true);
     m_scrimTex.reset();
     m_dragRamps.fill(nullptr);
+    m_fuseRampWarm.reset();
+    m_fuseRampAccent.reset();
+    m_fuseRampAccentRgba = 0;
+    m_fuseHandleTex.clear();
 }
 
 // The strings drawOverlay will ask text() for, so Pango and the first glyph uploads happen outside the opening frames
@@ -212,6 +216,9 @@ void CManager::ovWarmText() {
     if (m_opt.ovWorkspaces) {
         uiEmptyWsCard(S, 0);
         uiEmptyWsCard(S, 1);
+        const auto& st = m_fxOv.cur;
+        uiDropWsCard(S, st.r, st.g, st.b, true);
+        uiDropWsCard(S, st.r, st.g, st.b, false);
     }
     if (ov.hasStrip)
         text("Desktop", (int)(12 * S), true);

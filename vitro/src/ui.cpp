@@ -256,6 +256,57 @@ SP<Render::ITexture> CManager::uiEmptyWsCard(double s, int state) {
     return tex;
 }
 
+// Accent-tinted rounded glass highlight texture projected in 3D onto the Overview drop-target card.
+SP<Render::ITexture> CManager::uiDropWsCard(double s, double r, double g, double b, bool empty) {
+    const int         ri  = (int)std::lround(std::clamp(r, 0.0, 1.0) * 255.0);
+    const int         gi  = (int)std::lround(std::clamp(g, 0.0, 1.0) * 255.0);
+    const int         bi  = (int)std::lround(std::clamp(b, 0.0, 1.0) * 255.0);
+    const std::string key = std::to_string((int)std::lround(s * 100.0)) + "DWC|" + std::to_string(ri) + "|" + std::to_string(gi) + "|" + std::to_string(bi) + "|" + (empty ? "1" : "0");
+    if (const auto it = m_ui.find(key); it != m_ui.end())
+        return it->second;
+    if (m_ui.size() > 256)
+        m_ui.clear();
+
+    const int    w   = std::max(8, (int)std::lround(240.0 * s));
+    const int    h   = std::max(8, (int)std::lround(150.0 * s));
+    const double rad = 14.0 * s;
+    auto*        surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    auto*        cr   = cairo_create(surf);
+
+    const double pad = 2.0 * s;
+    roundedRect(cr, pad, pad, w - 2.0 * pad, h - 2.0 * pad, rad);
+    auto* grad = cairo_pattern_create_linear(0, 0, 0, h);
+    if (empty) {
+        cairo_pattern_add_color_stop_rgba(grad, 0.0, r * 0.45 + 0.14, g * 0.45 + 0.16, b * 0.45 + 0.22, 0.54);
+        cairo_pattern_add_color_stop_rgba(grad, 1.0, r * 0.35 + 0.06, g * 0.35 + 0.08, b * 0.35 + 0.12, 0.42);
+    } else {
+        cairo_pattern_add_color_stop_rgba(grad, 0.0, r, g, b, 0.20);
+        cairo_pattern_add_color_stop_rgba(grad, 1.0, r, g, b, 0.11);
+    }
+    cairo_set_source(cr, grad);
+    cairo_fill_preserve(cr);
+    cairo_pattern_destroy(grad);
+
+    cairo_set_source_rgba(cr, r, g, b, 0.94);
+    cairo_set_line_width(cr, 3.0 * s);
+    cairo_stroke(cr);
+
+    if (empty) {
+        const double ins = 9.0 * s;
+        roundedRect(cr, ins, ins, w - 2.0 * ins, h - 2.0 * ins, std::max(4.0 * s, rad - ins * 0.6));
+        const double dashes[2] = {7.0 * s, 6.0 * s};
+        cairo_set_dash(cr, dashes, 2, 0.0);
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.34);
+        cairo_set_line_width(cr, 1.0 * s);
+        cairo_stroke(cr);
+        cairo_set_dash(cr, nullptr, 0, 0.0);
+    }
+
+    auto tex = finish(cr, surf);
+    m_ui.emplace(key, tex);
+    return tex;
+}
+
 // The overview's legend bar and cheat sheet.
 void CManager::drawUi(Render::CRenderContext& ctx, double alpha) {
     const auto mon = ctx.m_data.pMonitor.lock();

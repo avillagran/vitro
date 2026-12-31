@@ -37,14 +37,10 @@ using namespace vitro;
 //     stickily anchored at the border and reveals a translucent preview rectangle + label indicating the full-edge
 //     (Left/Right/Bottom Half, Corners, or Full Screen) geometry that will apply smoothly when the user releases.
 
-namespace {
-    struct SGaps {
-        double top = 10, right = 10, bottom = 10, left = 10;
-    };
-
-    SGaps readCssGaps(const char* name, double fallback) {
-        SGaps                                            out{fallback, fallback, fallback, fallback};
-        CConfigValue<Config::IComplexConfigValue>        P(name);
+namespace vitro {
+    static SGaps readCssGaps(const char* name, double fallback) {
+        SGaps                                     out{fallback, fallback, fallback, fallback};
+        CConfigValue<Config::IComplexConfigValue> P(name);
         if (P.good()) {
             if (auto* d = P.ptr(); d && d->getDataType() == Config::CVD_TYPE_CSS_VALUE) {
                 const auto* c = static_cast<Config::CCssGapData*>(d);
@@ -64,7 +60,7 @@ namespace {
         return readCssGaps("general:gaps_out", 10.0);
     }
 
-    // Visual outer box of a window (including hyprbars titlebar / reserved area).
+    // Goal outer box of a window (including hyprbars titlebar / reserved area).
     CBox outerBoxOf(const PHLWINDOW& w) {
         const auto t = w->layoutTarget();
         CBox       b = t ? t->position() : w->getFullWindowBoundingBox();
@@ -75,6 +71,17 @@ namespace {
             b.w += res.topLeft.x + res.bottomRight.x;
             b.h += res.topLeft.y + res.bottomRight.y;
         }
+        return b;
+    }
+
+    // Live animated visual outer box of a window (matches what is drawn this frame).
+    CBox visualOuterBoxOf(const PHLWINDOW& w) {
+        CBox       b   = w->geometricBox(Desktop::View::CWindow::GEOMETRIC_CURRENT);
+        const auto res = w->getFullWindowReservedArea();
+        b.x -= res.topLeft.x;
+        b.y -= res.topLeft.y;
+        b.w += res.topLeft.x + res.bottomRight.x;
+        b.h += res.topLeft.y + res.bottomRight.y;
         return b;
     }
 
@@ -97,7 +104,9 @@ namespace {
         (void)Config::Actions::resize(Vector2D{cw, ch}, false, w);
         (void)Config::Actions::move(Vector2D{cx, cy}, false, w);
     }
+}
 
+namespace {
     constexpr uint32_t K_LSHIFT = 42, K_RSHIFT = 54, K_LMETA = 125, K_RMETA = 126;
 
     std::string snapModeStr() {
@@ -310,6 +319,20 @@ void CManager::snapTrack(const PHLWINDOW& hand, bool draggingTiled) {
     }
     snap.mon = mon;
 
+    // If Window Fuse owns this drag (group move, elastic pull, or rebasing), yield BEFORE pre-snap size restore
+    // so fused windows are never unexpectedly resized by snapTrack mid-pull/group-move.
+    if (fuse.inGroupDrag || fuse.rebasing) {
+        if (snap.snapOn || snap.zone != SSnap::EZone::None) {
+            snap.snapOn    = false;
+            snap.hasGuideX = false;
+            snap.hasGuideY = false;
+            snap.zone      = SSnap::EZone::None;
+            snap.guideA.set(0.0, 90.0, !animationsOn());
+            snap.previewA.set(0.0, 110.0, !animationsOn());
+        }
+        return;
+    }
+
     // Pulling a stretched/snapped window away from the edge (>= 18 px) smoothly restores its original pre-snap size
     // anchored directly under the cursor so there is zero jump.
     if (const auto it = m_snapSaved.find(hand.get()); it != m_snapSaved.end()) {
@@ -413,8 +436,11 @@ void CManager::snapTrack(const PHLWINDOW& hand, bool draggingTiled) {
     tryY(waB - H, waB, waL, waR, -1.0);
 
     // Sibling floating windows on the same monitor & workspace
+    void* const fuseTgtKey = fuseTargetKey();
     for (const auto& o : Desktop::windowState()->windows()) {
         if (!o || o == hand || !o->mapped() || o->isHidden() || !o->isFloating())
+            continue;
+        if (fuseTgtKey && o.get() == fuseTgtKey)
             continue;
         if (o->m_monitor.lock() != mon || o->m_workspace != hand->m_workspace)
             continue;
@@ -520,15 +546,17 @@ void CManager::snapTrack(const PHLWINDOW& hand, bool draggingTiled) {
         }
     }
 
-    // Apply snapped position immediately so the window feels magnetically locked to edges/siblings.
-    if (std::abs(sx - outer.x) > 0.25 || std::abs(sy - outer.y) > 0.25)
+    // Apply snapped position immediately so the window feels magnetically locked to edges/siblings,
+    // unless Window Fuse owns the active drag (and no screen-edge stretch zone is overriding it).
+    const bool fuseOwns = fuseOwnsDrag() && newZone == Z::None;
+    if (!fuseOwns && (std::abs(sx - outer.x) > 0.25 || std::abs(sy - outer.y) > 0.25))
         placeOuterNow(hand, sx, sy);
 
-    snap.hasGuideX = gx && newZone == Z::None;
+    snap.hasGuideX = !fuseOwns && gx && newZone == Z::None;
     snap.guideX    = gxPos;
     snap.guideX0   = gxY0;
     snap.guideX1   = gxY1;
-    snap.hasGuideY = gy && newZone == Z::None;
+    snap.hasGuideY = !fuseOwns && gy && newZone == Z::None;
     snap.guideY    = gyPos;
     snap.guideY0   = gyX0;
     snap.guideY1   = gyX1;
@@ -644,7 +672,7 @@ void CManager::snapDrawOverlay(Render::CRenderContext& ctx) {
         sc.expand(std::ceil(4.0 * S));
         Render::GL::g_pHyprOpenGL->scissor(ctx, sc);
         Render::GL::g_pHyprOpenGL->renderBorder(ctx, bPx, Config::CGradientValueData{col(1.0)},
-                                                {.round = (int)std::lround(r * S), .borderSize = std::max(1, (int)std::lround(2.5 * S)), .a = (float)(0.88 * pa)});
+                                                {.round = (int)std::lround(r * S), .borderSize = 2, .a = (float)(0.88 * pa)});
 
         // Centered frosted caption indicating what releasing will apply
         if (!snap.label.empty()) {

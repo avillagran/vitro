@@ -1,6 +1,6 @@
 # Vitro
 
-A native Hyprland 3D window-management suite and live Dock extension for **Omarchy** — bringing 3D Switcher, interactive 10-workspace Overview, Desktop Widgets, Show Desktop, 8 custom Grab/Drag effects, Magnetic Snap, HDR color management, and live Dock window previews, all surviving system upgrades automatically.
+A native Hyprland 3D window-management suite and live Dock extension for **Omarchy** — bringing **Window Fuse** (magnetic liquid window fusion with shared-divider groups), 3D Switcher, interactive 10-workspace Overview, Desktop Widgets, Show Desktop, 8 custom Grab/Drag effects, Magnetic Snap, HDR color management, and live Dock window previews, all surviving system upgrades automatically.
 
 ![Live previews and the size control](https://github.com/avillagran/vitro/releases/download/v0.1.0/after.png)
 
@@ -30,13 +30,18 @@ Every install includes both the **Vitro Hyprland plugin** and the **Omarchy Dock
 
 ### Vitro (Hyprland plugin)
 
+- **Window Fuse (Liquid Window Fusion & Shared-Divider Groups)**: drag any floating window near another to form a liquid-glass bridge and fuse them into a unified multi-window group (`2` to `8` windows in side-by-side, L-split, or nested grid layouts).
+  - **Shared dividers:** drag any internal seam to resize connected windows together smoothly; double-click a seam to reset to `50/50`; middle-click a seam to cut the group cleanly along that split.
+  - **Persistent theme-adaptive seams:** internal gaps stay sealed with Omarchy-themed smoked-crystal liquid glass and outer perimeter glow that hot-reload live whenever you switch Omarchy themes (`Theme`, `Warm`, `Subtle`, or `Off`).
+  - **Auto-hiding curved grab tab:** emerges smoothly outside the group edge when approaching any window header, tracks your cursor horizontally to stay at hand, left-drags the entire group as one unit, and middle-clicks to ungroup.
+  - **Elastic pull-to-detach:** pull any grouped window past the break threshold to stretch a liquid neck and detach it cleanly back to its remembered pre-fuse size.
 - **3D Window Switcher** (`Alt+Tab` / `Alt+Shift+Tab`, or 3-finger swipe down): live 3D previews in four styles (`Noria`, `Reel`, `Cradle`, `Sounding`), close with `X`, plus hover-only Desktop/Pin capsule controls.
 - **3D Workspace Overview** (`Super+Alt+O`, or 3-finger swipe up): interactive 3D overview with up to 10 workspaces (occupied + empty glass drop targets), smooth 3D card transitions on scroll, dedicated bottom **Desktop** bar for desktop-anchored widgets, pinned widgets visible across all workspace previews, and maximized-window support.
 - **Desktop Widgets**: drop any window onto the desktop (`D`, top edge, or hover badge) and lift it back anytime; scroll the mouse wheel on the empty desktop to switch workspaces (`1..10`).
 - **Show Desktop** (`Super+Alt+D`, or 4-finger pinch / vertical swipe): `Thumbs` (3D live spines along screen edges) and `Edges` (perimeter peek).
 - **Window Drag Effects & Magnetic Snap**: 8 interactive grab/drag effects (`Glass`, `Cloth`, `Accordion`, `Echoes`, `Emulsion`, `Deck`, `Peel`, `Threads`) plus `Tilt` and `Off`.
 - **HDR & 10-bit/FP16 Native:** preserves input framebuffer `DRMFormat` and `imageDescription` across off-screen FBOs and snapshots.
-- **Live Settings Panel** (`Super+Alt+,`): tweak switcher style, look, labels, overview, drag effects (`Windows → Drag fx`), and gestures live.
+- **Live Settings Panel** (`Super+Alt+,`): tweak switcher style, look, labels, overview, drag effects (`Windows → Drag fx`), Window Fuse (`Fusion`), and gestures live.
 - **Glance & Reset**: `Super+Alt+Z` toggles a compact remembered floating size; `Super+Alt+R` resets all transforms.
 
 ### Omarchy Dock extension

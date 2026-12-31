@@ -91,12 +91,30 @@ namespace {
             }
         }
 
+        // If a shared-divider drag is active, always handle its release first even if Overview opened mid-drag.
+        if (e.state != WL_POINTER_BUTTON_STATE_PRESSED && g_manager->fuseDividerActive()) {
+            const auto p = g_pInputManager->getMouseCoordsInternal();
+            if (g_manager->fuseOnButton(false, e.button, {p.x, p.y})) {
+                info.cancelled = true;
+                return;
+            }
+        }
+
         // the glass view owns the pointer while it is up
         if (g_manager->ovActive()) {
             const auto p = g_pInputManager->getMouseCoordsInternal();
             if (g_manager->ovOnButton(e.state == WL_POINTER_BUTTON_STATE_PRESSED, e.button, {p.x, p.y}))
                 info.cancelled = true;
             return;
+        }
+
+        // shared divider seams between fused windows (left-drag resize, double-click 50/50, middle-click cut)
+        {
+            const auto p = g_pInputManager->getMouseCoordsInternal();
+            if (g_manager->fuseOnButton(e.state == WL_POINTER_BUTTON_STATE_PRESSED, e.button, {p.x, p.y})) {
+                info.cancelled = true;
+                return;
+            }
         }
 
         if (e.state != WL_POINTER_BUTTON_STATE_PRESSED) {

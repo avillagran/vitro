@@ -362,6 +362,7 @@ void CManager::resetAll(bool instant) {
     swFinish();
     cancelFloatFade();
     snapCancel();
+    fuseResetAll();
     for (auto& [k, st] : m_states) {
         st->raised        = false;
         st->raisedLeaving = false;
@@ -626,14 +627,21 @@ void CManager::onPointerMove() {
         return;
 
     const auto& dc = g_layoutManager->dragController();
-    if (dc && dc->mode() == MBIND_MOVE && Animation::mgr())
+    if (!dc || !Animation::mgr())
+        return;
+    if (dc->mode() == MBIND_MOVE) {
         Animation::mgr()->requestTick();
+    } else if (dc->mode() == MBIND_RESIZE && !fuse.groups.empty()) {
+        if (const auto t = dc->target())
+            if (const auto w = t->window(); w && fuse.groupOf.contains(w.get()))
+                Animation::mgr()->requestTick();
+    }
 }
 
 // A drag ends on the button release, which moves nothing; one more tick notices it.
 void CManager::onPointerRelease() {
     widgetGripEnd();
-    if ((m_dragWidget || m_dimming || snap.dragging) && Animation::mgr())
+    if ((m_dragWidget || m_dimming || snap.dragging || fuse.dragging || fuse.divDragging || !fuse.groups.empty()) && Animation::mgr())
         Animation::mgr()->requestTick();
 }
 
@@ -694,6 +702,7 @@ void CManager::tick() {
             }
     }
     boxTrack(inHand, handTiled);
+    fuseTrack(inHand, handTiled);
     snapTrack(inHand, handTiled);
     {
         bool bm = false;
@@ -722,6 +731,11 @@ void CManager::tick() {
         bool spm = false;
         snapTick(now, dt, spm);
         any |= spm;
+    }
+    {
+        bool fum = false;
+        fuseTick(now, dt, fum);
+        any |= fum;
     }
     {
         bool fm = false;
@@ -805,10 +819,11 @@ void CManager::tick() {
                 s->velX = s->velY = 0;
         } else {
             if (isDragged) {
+                const double calm   = fuseCalmFactor(w.get());
                 s->dragFxMode       = 1;
-                s->dragYaw.target   = -maxTilt * std::tanh(s->velX / 900.0);
-                s->dragPitch.target = maxTilt * 0.7 * std::tanh(s->velY / 900.0);
-                s->dragLift.target  = 36.0;
+                s->dragYaw.target   = -maxTilt * calm * std::tanh(s->velX / 900.0);
+                s->dragPitch.target = maxTilt * 0.7 * calm * std::tanh(s->velY / 900.0);
+                s->dragLift.target  = 36.0 * calm;
                 s->dragRoll.target = s->dragScale.target = s->dragLagX.target = s->dragLagY.target = 0;
             } else {
                 s->velX = s->velY = 0;
