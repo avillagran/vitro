@@ -1,8 +1,8 @@
 #!/bin/bash
 # Download and verify the immutable source bundle before requesting sudo.
 set -euo pipefail
-revision=70367a8d1cfa5a41862e14c811db00e9c4e0736e
-checksum=6c6f56dcd24d785809c09c73379c69a16635c7b6a9cf016c5d80a70c4267a7fd
+revision=fd6acda921d326d37e3a3ad0b08862c392907002
+checksum=3a623a701f27dd13890a8b2f119cf09fcb9f60c5e5d6fbfe42cdf418e5401d37
 action=""
 for arg in "$@"; do
   case "$arg" in
