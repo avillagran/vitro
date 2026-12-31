@@ -308,8 +308,8 @@ namespace vitro {
         bind("drag_tilt_max", 'f', [] { return fmtNum(g_config.dragTiltMax ? g_config.dragTiltMax->value() : 14.0); });
 
         const char* fxDoc = "effects joined with +: none, outline, glow, corners, underline, lift, spotlight, shimmer, pulse, wash";
-        addOpt<CStringValue>("highlight", 's', fxDoc, "lift+glow");
-        addOpt<CStringValue>("overview_highlight", 's', fxDoc, "lift+glow");
+        addOpt<CStringValue>("highlight", 's', fxDoc, "lift");
+        addOpt<CStringValue>("overview_highlight", 's', fxDoc, "shimmer");
         addOpt<CStringValue>("highlight_color", 's', "Highlight colour: accent, white, foreground, custom, or a #rrggbb value", "white");
         addOpt<CStringValue>("highlight_custom", 's', "The colour used when highlight_color is custom (#rrggbb)", "#ff9f43");
         addOpt<CFloatValue>("highlight_opacity", 'f', "Opacity of the highlight, 0 to 1", 0.5F);
