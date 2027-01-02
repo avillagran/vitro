@@ -1022,6 +1022,7 @@ namespace {
             clearSub(bIdx, clearSub);
 
             const CBox cellBox = g.n[nodeIdx].box;
+            g.maxed            = false;
             clearNode(g.n[nodeIdx]);
             g.n[aIdx].parent = pIdx;
             if (g.n[pIdx].a == nodeIdx)
@@ -1253,6 +1254,34 @@ namespace {
             return false;
         const auto ws = g.ws.lock();
         return ws && ws->visible();
+    }
+
+    // Double-click on the group grab tab: toggle between the workspace work area and the previous box.
+    void toggleGroupFullSize(CManager& mgr, int gi) {
+        if (gi < 0 || gi >= (int)mgr.fuse.groups.size())
+            return;
+        auto&        g    = mgr.fuse.groups[gi];
+        const auto   mon  = g.mon.lock();
+        const double gGap = g.gap > 0.5 ? g.gap : fuseGapPx(mgr);
+        if (!mon)
+            return;
+
+        damageGroupPerimeter(mon, g, gGap);
+        if (!g.maxed) {
+            g.restoreOuter = g.outer;
+            g.outer        = workAreaInset(mon);
+            g.maxed        = true;
+        } else {
+            g.outer = g.restoreOuter;
+            g.maxed = false;
+        }
+        layoutSubtree(g, g.root, g.outer, gGap);
+        SLeafList leaves;
+        collectLeaves(g, g.root, leaves);
+        for (int8_t li : leaves)
+            commitLeafAnimated(g.n[li]);
+        damageGroupPerimeter(mon, g, gGap);
+        mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
     }
 }
 
@@ -1778,6 +1807,7 @@ void CManager::fuseTrack(const PHLWINDOW& hand, bool draggingTiled) {
                             const Vec2 exactMin = subtreeMinOuter(g, g.root, gGap);
                             if (clampOuterToWorkArea(outer, exactMin, wa)) {
                                 g.outer = outer;
+                                g.maxed = false;
                                 forgetSnapSaved(dragW.get());
                                 layoutSubtree(g, g.root, g.outer, gGap);
                                 SLeafList leaves;
@@ -1849,6 +1879,7 @@ void CManager::fuseTrack(const PHLWINDOW& hand, bool draggingTiled) {
                             if (fitsCell || clampOuterToWorkArea(tryOuter, exactMin, wa)) {
                                 if (!fitsCell)
                                     g.outer = tryOuter;
+                                g.maxed = false;
                                 forgetSnapSaved(dragW.get());
                                 layoutSubtree(g, g.root, g.outer, gGap);
                                 if (fitsCell) {
@@ -2603,7 +2634,8 @@ bool CManager::fuseOnButton(bool press, uint32_t button, Vec2 pos) {
     if (button != BTN_LEFT_CODE && button != BTN_MIDDLE_CODE)
         return false;
 
-    // 1. Curved liquid-glass group grab handle: left-drag moves the ENTIRE group; middle-click ungroups it cleanly!
+    // 1. Curved liquid-glass group grab handle: left-drag moves the ENTIRE group; double-click toggles full size;
+    //    middle-click ungroups it cleanly!
     {
         const SHandleHit hHit = findHandleAt(*this, pos);
         const int        hgi  = hHit.hit ? findGroupIdx(*this, hHit.grpId) : -1;
@@ -2623,6 +2655,17 @@ bool CManager::fuseOnButton(bool press, uint32_t button, Vec2 pos) {
                 rebuildGroupIndex(*this);
                 return true;
             }
+            // Double-click (< 320 ms on the same group's tab) -> toggle full workspace size.
+            const auto   now = Clock::now();
+            const double ms  = std::chrono::duration<double, std::milli>(now - fuse.lastHandleClickAt).count();
+            if (ms < 320.0 && fuse.lastHandleClickGrpId == hHit.grpId) {
+                fuse.lastHandleClickGrpId = 0;
+                toggleGroupFullSize(*this, hgi);
+                return true;
+            }
+            fuse.lastHandleClickAt    = now;
+            fuse.lastHandleClickGrpId = hHit.grpId;
+
             auto& g                  = fuse.groups[hgi];
             fuse.handleDragging      = true;
             fuse.handleGrpId         = hHit.grpId;
@@ -2763,6 +2806,8 @@ void CManager::fuseTick(const Clock::time_point& now, double dt, bool& moving) {
             const double nextX   = std::round(fuse.handleGrpStartOuter.x + dx);
             const double nextY   = std::round(fuse.handleGrpStartOuter.y + dy);
             const bool   moved   = (nextX != g.outer.x || nextY != g.outer.y);
+            if (moved)
+                g.maxed = false;
             if (moved && prevMon) {
                 damageGroupPerimeter(prevMon, g, gGap);
                 damageGlobalBox(prevMon, prevHb, HANDLE_PAD + 8.0);
@@ -3019,6 +3064,7 @@ void CManager::fuseTick(const Clock::time_point& now, double dt, bool& moving) {
                     damageGroupPerimeter(mon, g, gGap);
                 g.outer.x = std::round(g.outer.x + dx);
                 g.outer.y = std::round(g.outer.y + dy);
+                g.maxed   = false;
                 layoutSubtree(g, g.root, g.outer, gGap);
                 for (int8_t ol : leaves) {
                     if (ol != li)
@@ -3092,6 +3138,7 @@ void CManager::fuseTick(const Clock::time_point& now, double dt, bool& moving) {
                 adjustAncestor(false, false, actual.y);
 
             if (changed) {
+                g.maxed          = false;
                 const Vec2 minSz = subtreeMinOuter(g, g.root, gGap);
                 g.outer.w        = std::max(minSz.x, std::round(g.outer.w));
                 g.outer.h        = std::max(minSz.y, std::round(g.outer.h));

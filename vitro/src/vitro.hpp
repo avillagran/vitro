@@ -724,6 +724,8 @@ namespace vitro {
             SAnim                     glowA;               // 0..1 subtle outer perimeter highlight
             double                    pulse     = 0.0;     // 0..1 momentary warm flash on fusion
             CBox                      lastDamage;
+            CBox                      restoreOuter;         // pre-maximize box restored on second double-click
+            bool                      maxed     = false;   // true while expanded to the workspace work area
         };
         struct SFuse {
             std::vector<SFuseGroup>  groups;
@@ -812,6 +814,8 @@ namespace vitro {
             Clock::time_point lastClickAt{};
             uint64_t          lastClickGrpId = 0;
             int8_t            lastClickNode  = -1;
+            Clock::time_point lastHandleClickAt{};
+            uint64_t          lastHandleClickGrpId = 0;
             uint32_t          swallowedBtn   = 0xFFFFFFFF;
             std::vector<uint32_t> swallowedKeys;
         } fuse;
